@@ -31,6 +31,11 @@ jobs:
           # Copy index.html into resources
           Copy-Item -Path "index.html" -Destination "src/main/resources/index.html" -Force
 
+          # Copy icon.png into resources if present (used for window/taskbar icon)
+          if (Test-Path "icon.png") {
+            Copy-Item -Path "icon.png" -Destination "src/main/resources/icon.png" -Force
+          }
+
           # Generate settings.gradle
           @"
           rootProject.name = 'MotorControlSimulator'
@@ -67,13 +72,14 @@ jobs:
           }
           "@ | Set-Content -Path "build.gradle" -Encoding UTF8
 
-          # Generate Main.java (opens maximized, fits any desktop display)
+          # Generate Main.java (opens maximized, fits any desktop display, loads icon.png)
           @"
           package com.app;
 
           import javafx.application.Application;
           import javafx.geometry.Rectangle2D;
           import javafx.scene.Scene;
+          import javafx.scene.image.Image;
           import javafx.scene.web.WebEngine;
           import javafx.scene.web.WebView;
           import javafx.stage.Screen;
@@ -90,6 +96,11 @@ jobs:
                   URL htmlUrl = getClass().getResource("/index.html");
                   if (htmlUrl != null) {
                       engine.load(htmlUrl.toExternalForm());
+                  }
+
+                  URL iconUrl = getClass().getResource("/icon.png");
+                  if (iconUrl != null) {
+                      stage.getIcons().add(new Image(iconUrl.toExternalForm()));
                   }
 
                   Rectangle2D bounds = Screen.getPrimary().getVisualBounds();
@@ -112,21 +123,37 @@ jobs:
         shell: pwsh
         run: gradle installDist --no-daemon
 
+      - name: Prepare Windows .ico Icon
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "icon.ico") -and (Test-Path "icon.png")) {
+            python -m pip install --quiet pillow
+            python -c "from PIL import Image; img = Image.open('icon.png'); img.save('icon.ico', format='ICO', sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+          }
+
       - name: Package Windows .exe with jpackage
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-          jpackage `
-            --type exe `
-            --name "MotorControlSimulator" `
-            --input "build/install/MotorControlSimulator/lib" `
-            --main-jar "MotorControlSimulator.jar" `
-            --main-class "com.app.Main" `
-            --dest "dist" `
-            --java-options "-Dprism.allowhidpi=true" `
-            --win-dir-chooser `
-            --win-menu `
-            --win-shortcut
+
+          $jpackageArgs = @(
+            "--type", "exe",
+            "--name", "MotorControlSimulator",
+            "--input", "build/install/MotorControlSimulator/lib",
+            "--main-jar", "MotorControlSimulator.jar",
+            "--main-class", "com.app.Main",
+            "--dest", "dist",
+            "--java-options", "-Dprism.allowhidpi=true",
+            "--win-dir-chooser",
+            "--win-menu",
+            "--win-shortcut"
+          )
+
+          if (Test-Path "icon.ico") {
+            $jpackageArgs += @("--icon", "icon.ico")
+          }
+
+          jpackage @jpackageArgs
 
       - name: Upload EXE Artifact
         uses: actions/upload-artifact@v4
